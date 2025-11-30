@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <title>Galaxy Runner - Corregido</title>
+    <script src="//cdn.jsdelivr.net/npm/phaser@3.11.0/dist/phaser.js"></script>
+    <style>
+        body { margin: 0; background: #000; }
+        canvas { display:block; margin:auto; }
+    </style>
+</head>
+<body>
+<script>
+// --- CONFIGURACIÓN ---
+var config = {
+    type: Phaser.AUTO,
+    width: 900,
+    height: 600,
+    physics: {
+        default: 'arcade',
+        arcade: { gravity:{ y:500 }, debug:false }
+    },
+    scene: { preload, create, update }
+};
+
+let player, stars, bombs, platforms;
+let cursors;
+let score = 0;
+let level = 1;
+let gameOver = false;
+let scoreText;
+let bg1, bg2;
+
+new Phaser.Game(config);
+
+// --- PRELOAD ---
+function preload() {
+    this.load.image('bg1','cielo.png');
+    this.load.image('planet','platform.png');
+    this.load.image('estre','estre.png');
+    this.load.image('bom','bom.png');
+    this.load.spritesheet('uni','uni.png',{ frameWidth:32, frameHeight:32 });
+}
+
+// --- CREATE ---
+function create() {
+    gameOver = false;
+
+    // Fondos paralax
+    bg1 = this.add.tileSprite(450,300,900,600,'bg1');
+    bg2 = this.add.tileSprite(450,300,900,600,'bg1').setAlpha(0.25);
+
+    // Plataformas (UN solo grupo)
+    platforms = this.physics.add.staticGroup();
+    // Plataforma de abajo más larga
+    platforms.create(450,580,'planet').setScale(3).refreshBody();
+
+    // Creamos las plataformas del nivel usando el mismo grupo
+    createLevelLayout(this);
+
+    // Jugador
+    player = this.physics.add.sprite(100,450,'uni');
+    player.setBounce(0.1);
+    player.setCollideWorldBounds(true);
+
+    this.anims.create({ key:'left', frames:this.anims.generateFrameNumbers('uni',{start:3,end:3}), frameRate:10, repeat:-1 });
+    this.anims.create({ key:'right', frames:this.anims.generateFrameNumbers('uni',{start:1,end:1}), frameRate:10, repeat:-1 });
+    this.anims.create({ key:'turn', frames:[{key:'uni',frame:2}], frameRate:20 });
+
+    cursors = this.input.keyboard.createCursorKeys();
+
+    // Estrellas
+    stars = this.physics.add.group({ key:'estre', repeat:12, setXY:{ x:20, y:0, stepX:70 } });
+    stars.children.iterate(s => s.setBounceY(Phaser.Math.FloatBetween(0.4,0.9)));
+
+    // Bombas
+    bombs = this.physics.add.group();
+
+    scoreText = this.add.text(20,20,`Puntaje: ${score} | Nivel: ${level}`,{ fontSize:'28px', fill:'#fff' });
+
+    // Colisiones
+    this.physics.add.collider(player, platforms);
+    this.physics.add.collider(stars, platforms);
+    this.physics.add.collider(bombs, platforms);
+
+    this.physics.add.overlap(player, stars, collectStar, null, this);
+    this.physics.add.collider(player, bombs, hitBomb, null, this);
+}
+
+// --- NIVELES ---
+function createLevelLayout(scene){
+    const maps = {
+        1: [[120,450],[400,350],[750,260]],
+        2: [[150,500],[450,420],[200,300],[700,200]],
+        3: [[300,500],[600,420],[120,300],[780,250],[400,180]]
+    };
+
+    // Si por alguna razón 'level' no existe en maps, usar 1 como fallback
+    const layout = maps[level] || maps[1];
+
+    // Importante: añadir todas las plataformas al mismo grupo 'platforms'
+    layout.forEach(p => {
+        // cada plataforma extra se crea en el mismo grupo y por tanto colisiona correctamente
+        platforms.create(p[0], p[1], 'planet');
+    });
+
+    // No hace falta refreshBody para cada una; solo si se escala una plataforma se llama .refreshBody()
+}
+
+// --- UPDATE ---
+function update(){
+    if(gameOver) return;
+
+    bg1.tilePositionX += 0.3;
+    bg2.tilePositionX += 0.6;
+
+    if(cursors.left.isDown){ player.setVelocityX(-160); player.anims.play('left',true);} 
+    else if(cursors.right.isDown){ player.setVelocityX(160); player.anims.play('right',true);} 
+    else { player.setVelocityX(0); player.anims.play('turn'); }
+
+    if(cursors.up.isDown && player.body.touching.down){ player.setVelocityY(-350); }
+}
+
+// --- RECOGER ESTRELLA ---
+function collectStar(playerObj, star){
+    star.disableBody(true,true);
+    score+=10;
+    scoreText.setText(`Puntaje: ${score} | Nivel: ${level}`);
+
+    // Si ya no quedan estrellas activas -> pasar nivel o ganar
+    if(stars.countActive(true)===0){
+        if(level < 3){
+            level++;
+            // reiniciar escena para cargar nuevo layout + estrellas
+            this.scene.restart();
+            return;
+        } else {
+            win(this);
+            return;
+        }
+    }
+
+    // Crear bomba con probabilidad (40%) para que no salgan siempre
+    if (Phaser.Math.Between(1, 100) <= 40) {
+        let x = playerObj.x < 450 ? Phaser.Math.Between(450,900) : Phaser.Math.Between(0,450);
+        let b = bombs.create(x,20,'bom');
+
+        // Propiedades: menos agresivas (velocidad moderada)
+        b.setBounce(0.8);
+        b.setCollideWorldBounds(true);
+        b.setVelocity(Phaser.Math.Between(-120,120), 50); // más lentas
+        b.allowGravity = false;
+    }
+}
+
+// --- PERDER ---
+function hitBomb(playerHit, bomb){
+    this.physics.pause();
+    playerHit.setTint(0xff0000);
+    playerHit.anims.play('turn');
+    gameOver=true;
+    this.time.delayedCall(2000,()=>restart(this));
+}
+
+// --- GANAR ---
+function win(scene){
+    scene.physics.pause();
+    scoreText.setText(`¡Victoria Galáctica! Score: ${score}`);
+    gameOver=true;
+    scene.time.delayedCall(4000,()=>restart(scene));
+}
+
+// --- REINICIAR ---
+function restart(scene){ score=0; level=1; scene.scene.restart(); }
+</script>
+</body>
+</html>
+
+
